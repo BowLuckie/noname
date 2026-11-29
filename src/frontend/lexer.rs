@@ -97,6 +97,13 @@ enum Quote {
     Char,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Escape {
+    Value(char),
+    Skip,
+    Bad,
+}
+
 impl Quote {
     fn delim(self) -> u8 {
         match self {
@@ -358,13 +365,9 @@ impl Lexer<'_> {
         }
 
         match self.escape(esc_start) {
-            Some(v) => buf.extend_from_slice(
-                char::from_u32(v)
-                    .unwrap()
-                    .encode_utf8(&mut [0; 4])
-                    .as_bytes(),
-            ),
-            None => *bad = true,
+            Escape::Value(v) => buf.extend_from_slice(v.encode_utf8(&mut [0; 4]).as_bytes()),
+            Escape::Bad => *bad = true,
+            Escape::Skip => self.consume_while(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r')),
         }
     }
 
@@ -437,27 +440,30 @@ impl Lexer<'_> {
         self.token(TokenKind::Error, start)
     }
 
-    fn escape(&mut self, esc_start: usize) -> Option<u32> {
-        let b = self.peek()?;
-        let val = match b {
-            b'n' => Some(b'\n'),
-            b't' => Some(b'\t'),
-            b'r' => Some(b'\r'),
-            b'0' => Some(0),
-            b'\\' => Some(b'\\'),
-            b'\'' => Some(b'\''),
-            b'"' => Some(b'"'),
-            _ => None,
+    fn escape(&mut self, esc_start: usize) -> Escape {
+        if self.peek().is_none() {
+            return Escape::Bad;
+        }
+        let val = match self.peek().unwrap() {
+            b'n' => Escape::Value('\n'),
+            b't' => Escape::Value('\t'),
+            b'r' => Escape::Value('\r'),
+            b'0' => Escape::Value('\0'),
+            b'\\' => Escape::Value('\\'),
+            b'\'' => Escape::Value('\''),
+            b'"' => Escape::Value('"'),
+            b'\n' => Escape::Skip,
+            _ => Escape::Bad,
         };
         self.pos += 1;
-        if val.is_none() {
+        if val == Escape::Bad {
             while matches!(self.peek(), Some(b) if is_continuation(b)) {
                 self.pos += 1; // whole character, stay on a boundary
             }
             let text = String::from_utf8_lossy(&self.src[esc_start..self.pos]);
             self.text_error(esc_start, format!("unknown escape sequence `{text}`"));
         }
-        val.map(|inner_b| inner_b as u32)
+        val
     }
 
     fn text_error(&mut self, start: usize, msg: impl Into<String>) -> Token {

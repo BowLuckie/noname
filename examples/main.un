@@ -1,1 +1,3 @@
-f"we love format strings! {a} or do we? {self.explode()}"
+"\
+string \
+continuation "
