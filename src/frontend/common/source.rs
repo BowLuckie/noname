@@ -2,6 +2,7 @@ use core::fmt;
 use std::fmt::Write;
 use std::path::PathBuf;
 
+#[derive(Clone, Copy)]
 pub struct FileId {
     inner: u32,
 }

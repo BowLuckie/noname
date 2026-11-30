@@ -4,10 +4,10 @@
 all: run
 
 run:
-	-cargo run -- --emit-tokens --emit-ast --color always ./examples/main.un 
+	-cargo run -- --emit-tokens high --emit-ast high --color always ./examples/main.un 
 
 dump:
-	-cargo run -- --emit-tokens --emit-ast --color always ./examples/main.un > out.txt 2>&1 
+	-cargo run -- --emit-tokens high --emit-ast high --color always ./examples/main.un > out.txt 2>&1 
 	cat out.txt
 
 
@@ -19,3 +19,9 @@ clean:
 
 test:
 	cargo test
+
+suite:
+	cargo build
+	cargo test --all-targets
+	cargo clippy --all-targets -- -D warnings
+	cargo fmt --check

@@ -43,6 +43,7 @@ pub enum ErrorKind {
     UnterminatedComment,
     BadTextLiteral,
     BadEscape,
+    Io,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

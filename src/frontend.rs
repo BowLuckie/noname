@@ -1,6 +1,8 @@
+use crate::Verbosity;
 use crate::frontend::lexer::TokenRenderer;
 use crate::{CompilerOptions, utils::Color};
-use anyhow::{Context, Result};
+use anyhow::Context;
+use std::collections::{HashSet, VecDeque};
 use std::fmt::Write;
 use std::{
     fs, io,
@@ -16,15 +18,15 @@ pub use common::{
     SourceMap, Span, Spanned, StrId, Sym,
 };
 pub use lexer::{Suffix, Token, TokenKind};
-pub use parser::{Node, NodeKind};
+pub use parser::{Item, ItemKind, Module};
 
-pub type SourceLoaderFn = Box<dyn Fn(&Path) -> io::Result<String>>;
+pub type PathLoaderFn = Box<dyn Fn(&Path) -> io::Result<String>>;
 
 pub struct Frontend {
     sources: SourceMap,
     ctx: Ctx,
     root: Option<PathBuf>,
-    loader: SourceLoaderFn,
+    loader: PathLoaderFn,
     out: Box<dyn io::Write>,
 }
 
@@ -47,33 +49,40 @@ impl Frontend {
         lexer::lex(&self.sources, file, &mut self.ctx)
     }
 
+    /// Parse a token stream into a module
+    pub fn parse(&mut self, tokens: &[Token], file: FileId) -> Module {
+        parser::parse(tokens, file, &mut self.ctx)
+    }
+
     pub fn ctx(&self) -> &Ctx {
         &self.ctx
     }
 
-    pub fn run(&mut self, opts: &CompilerOptions) -> Result<()> {
+    pub fn run(&mut self, opts: &CompilerOptions) -> anyhow::Result<()> {
         // TODO: when parsing, collect all the includes and queue those files for lexing and parsing
         // avoiding cyclic imports
 
         let root = self.root.clone().context("no root loaded")?;
-        let text = (self.loader)(root.as_path())
-            .with_context(|| format!("failed to read {}", root.display()))?;
+        let mut queue: VecDeque<PathBuf> = VecDeque::from([root]);
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        let mut modules: Vec<Module> = Vec::new();
 
-        let id = self.sources.add(root, text);
-        let tokens = self.lex(id);
+        while let Some(path) = queue.pop_front() {
+            let cannon = path.canonicalize().unwrap_or_else(|_| path.clone());
+            if !seen.insert(cannon) {
+                continue;
+            }
 
-        if opts.emit_tokens {
-            let (hl, reset) = if opts.color {
-                (Color::Green.to_string(), Color::Reset.to_string())
-            } else {
-                Default::default()
+            let text = match (self.loader)(&path) {
+                Ok(s) => s,
+                Err(e) => todo!(),
             };
-            writeln!(self.out, "{hl}Output tokens{reset}")?;
-            writeln!(
-                self.out,
-                "{}",
-                TokenRenderer::new(&tokens, &self.sources, &self.ctx, opts.color)
-            )?;
+            let id = self.sources.add(root, text);
+            let tokens = self.lex(id);
+            let module = self.parse(&tokens, id);
+
+            self.emit_tokens(opts, tokens)?;
+            self.emit_ast(opts, module)?;
         }
 
         if self.ctx.has_error() {
@@ -83,6 +92,33 @@ impl Frontend {
             .into());
         }
 
+        Ok(())
+    }
+
+    fn emit_tokens(
+        &mut self,
+        opts: &CompilerOptions,
+        tokens: Vec<Spanned<TokenKind>>,
+    ) -> anyhow::Result<()> {
+        if opts.emit_tokens > Verbosity::None {
+            let (hl, reset) = if opts.color {
+                (Color::Green.to_string(), Color::Reset.to_string())
+            } else {
+                Default::default()
+            };
+            writeln!(self.out, "{hl}Output tokens{reset}")?;
+            writeln!(
+                self.out,
+                "{}",
+                TokenRenderer::new(
+                    &tokens,
+                    &self.sources,
+                    &self.ctx,
+                    opts.color,
+                    opts.emit_tokens
+                )
+            )?;
+        };
         Ok(())
     }
 
@@ -107,6 +143,14 @@ impl Frontend {
         }
 
         out
+    }
+
+    fn emit_ast(&self, opts: &CompilerOptions, module: Module) -> anyhow::Result<()> {
+        if opts.emit_ast > Verbosity::None {
+            eprintln!("todo: emit_ast")
+        }
+
+        Ok(())
     }
 }
 

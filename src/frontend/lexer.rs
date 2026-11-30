@@ -1,4 +1,5 @@
 use crate::{
+    Verbosity,
     frontend::{
         Ctx, Diagnostic, ErrorKind, FileId, SourceMap, Span, Spanned, StrId, Sym,
         common::{FPart, FStrId, FString},
@@ -14,9 +15,9 @@ use std::{
 };
 use strum::IntoStaticStr;
 
-struct Lexer<'src> {
-    src: &'src [u8],
-    ctx: &'src mut Ctx,
+struct Lexer<'ctx> {
+    src: &'ctx [u8],
+    ctx: &'ctx mut Ctx,
     base: u32,
     pos: usize,
 }
@@ -781,6 +782,7 @@ pub struct TokenRenderer<'ctx> {
     sources: &'ctx SourceMap,
     ctx: &'ctx Ctx,
     color: bool,
+    verbosity: Verbosity,
 }
 
 impl TokenRenderer<'_> {
@@ -804,12 +806,67 @@ impl TokenRenderer<'_> {
                 format!("\"{}\"", self.ctx.literals.resolve_str(id).escape_debug())
             }
             TokenKind::FStr(_id) => {
-                "format string".to_string() // TODO: Format String
+                "format string".to_string()
                 // Rendering
             }
             TokenKind::Ident(sym) => self.ctx.interner.resolve(sym).to_string(),
             _ => String::new(),
         }
+    }
+
+    fn row(
+        &self,
+        f: &mut Formatter<'_>,
+        last_base: &mut Option<u32>,
+        t: &Token,
+        indent: usize,
+    ) -> fmt::Result {
+        let (file, local) = self.sources.lookup(t.span.start());
+        let (line, col) = file.line_col(local);
+        if *last_base != Some(file.base) {
+            let header = format!("-- {}", file.name.display());
+            writeln!(f, "{}", self.paint(Color::Dim, header))?;
+            *last_base = Some(file.base);
+        }
+        let lexeme = &file.text[local as usize..(t.span.end() - file.base) as usize];
+        let name: &'static str = (&t.kind).into();
+        let c = t.kind.color();
+        let pad = " ".repeat(indent);
+        writeln!(
+            f,
+            "  {}{pad}{}{}{}",
+            self.paint(
+                Color::Dim,
+                format!("{:<7}", format!("{}:{}", line + 1, col + 1))
+            ),
+            self.paint(c, format!("{name:<7}")),
+            self.paint(c, format!("{:<16}", self.value(&t.kind))),
+            self.paint(Color::Dim, lexeme.escape_debug().to_string()),
+        )?;
+
+        if self.verbosity == Verbosity::High
+            && let TokenKind::FStr(fs_id) = t.kind
+        {
+            for part in &self.ctx.literals.resolve_fstr(fs_id).parts {
+                match part {
+                    FPart::Text(str_id) => {
+                        let text = format!("\"{}\"", self.ctx.literals.resolve_str(*str_id));
+                        writeln!(
+                            f,
+                            "   {}{pad} {}",
+                            " ".repeat(7),
+                            self.paint(Color::Yellow, text)
+                        )?;
+                    }
+                    FPart::Expr(tokens) => {
+                        for inner in tokens {
+                            self.row(f, last_base, inner, indent + 1)?;
+                        }
+                    }
+                }
+            }
+        };
+        Ok(())
     }
 }
 
@@ -838,41 +895,26 @@ impl Display for TokenRenderer<'_> {
         let mut last_base = None;
 
         for t in self.tokens {
-            let (file, local) = self.sources.lookup(t.span.start());
-            if last_base != Some(file.base) {
-                let header = format!("-- {}", file.name.display());
-                writeln!(f, "{}", self.paint(Color::Dim, header))?;
-                last_base = Some(file.base);
-            }
-
-            let (line, col) = file.line_col(local);
-            let lexeme = &file.text[local as usize..(t.span.end() - file.base) as usize];
-            let name: &'static str = (&t.kind).into();
-            let c = t.kind.color();
-
-            writeln!(
-                f,
-                "  {}{}{}{}",
-                self.paint(
-                    Color::Dim,
-                    format!("{:<7}", format!("{}:{}", line + 1, col + 1))
-                ),
-                self.paint(c, format!("{name:<7}")),
-                self.paint(c, format!("{:<16}", self.value(&t.kind))),
-                self.paint(Color::Dim, lexeme.escape_debug().to_string()),
-            )?;
+            self.row(f, &mut last_base, t, 0)?;
         }
         Ok(())
     }
 }
 
 impl<'a> TokenRenderer<'a> {
-    pub fn new(tokens: &'a Vec<Token>, sources: &'a SourceMap, ctx: &'a Ctx, color: bool) -> Self {
+    pub fn new(
+        tokens: &'a Vec<Token>,
+        sources: &'a SourceMap,
+        ctx: &'a Ctx,
+        color: bool,
+        verbosity: Verbosity,
+    ) -> Self {
         TokenRenderer {
             tokens,
             sources,
             color,
             ctx,
+            verbosity,
         }
     }
 }
