@@ -1,10 +1,10 @@
 use crate::Verbosity;
 use crate::frontend::lexer::TokenRenderer;
 use crate::{CompilerOptions, utils::Color};
-use anyhow::Context;
-use std::collections::{HashSet, VecDeque};
-use std::fmt::Write;
+use anyhow::{Context, anyhow};
 use std::{
+    collections::{HashSet, VecDeque},
+    fmt::Write,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -14,8 +14,8 @@ mod lexer;
 mod parser;
 
 pub use common::{
-    CompileFailed, Ctx, Diagnostic, ErrorKind, FileId, Interner, Literals, Severity, SourceFile,
-    SourceMap, Span, Spanned, StrId, Sym,
+    CompileError, CompileFailed, Ctx, Diagnostic, ErrorKind, FileId, Interner, Literals, Severity,
+    SourceFile, SourceMap, Span, Spanned, StrId, Sym,
 };
 pub use lexer::{Suffix, Token, TokenKind};
 pub use parser::{Item, ItemKind, Module};
@@ -68,20 +68,29 @@ impl Frontend {
         let mut modules: Vec<Module> = Vec::new();
 
         while let Some(path) = queue.pop_front() {
-            let cannon = path.canonicalize().unwrap_or_else(|_| path.clone());
-            if !seen.insert(cannon) {
+            let cannon = path.canonicalize().unwrap_or(path);
+
+            if seen.contains(&cannon) {
                 continue;
             }
+            seen.insert(cannon.clone());
 
-            let text = match (self.loader)(&path) {
+            let text = match (self.loader)(&cannon) {
                 Ok(s) => s,
-                Err(e) => todo!(),
+                Err(e) => {
+                    self.io_error(format!(
+                        "could not load file {} with error {e}",
+                        cannon.display()
+                    ));
+                    return Err(anyhow!("error"));
+                }
             };
-            let id = self.sources.add(root, text);
-            let tokens = self.lex(id);
-            let module = self.parse(&tokens, id);
 
-            self.emit_tokens(opts, tokens)?;
+            let id = self.sources.add(cannon, text);
+            let tokens = self.lex(id);
+            self.emit_tokens(opts, &tokens)?;
+
+            let module = self.parse(&tokens, id);
             self.emit_ast(opts, module)?;
         }
 
@@ -98,7 +107,7 @@ impl Frontend {
     fn emit_tokens(
         &mut self,
         opts: &CompilerOptions,
-        tokens: Vec<Spanned<TokenKind>>,
+        tokens: &Vec<Spanned<TokenKind>>,
     ) -> anyhow::Result<()> {
         if opts.emit_tokens > Verbosity::None {
             let (hl, reset) = if opts.color {
@@ -111,7 +120,7 @@ impl Frontend {
                 self.out,
                 "{}",
                 TokenRenderer::new(
-                    &tokens,
+                    tokens,
                     &self.sources,
                     &self.ctx,
                     opts.color,
@@ -151,6 +160,12 @@ impl Frontend {
         }
 
         Ok(())
+    }
+
+    fn io_error(&mut self, msg: String) {
+        self.ctx
+            .diags
+            .push(Diagnostic::error(Span::new(0, 0), ErrorKind::Io, msg));
     }
 }
 

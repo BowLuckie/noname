@@ -4,7 +4,7 @@
 all: run
 
 run:
-	-cargo run -- --emit-tokens high --emit-ast high --color always ./examples/main.un 
+	-cargo run -- --emit-tokens high --emit-ast high --color always ./examples/peter.un 
 
 dump:
 	-cargo run -- --emit-tokens high --emit-ast high --color always ./examples/main.un > out.txt 2>&1 

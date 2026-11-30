@@ -93,7 +93,10 @@ impl SourceMap {
 
     pub fn lookup(&self, global: u32) -> (&SourceFile, u32) {
         // last element of the first partition
-        let i = self.files.partition_point(|f| f.base <= global) - 1;
+        let i = self
+            .files
+            .partition_point(|f| f.base <= global)
+            .saturating_sub(1);
         let file = &self.files[i];
         (file, global - file.base)
     }

@@ -1,7 +1,11 @@
 use crate::args::Cli;
 use clap::Parser;
 use std::{panic, process::ExitCode};
-use uname::{CompilerOptions, frontend::Frontend, utils::Color};
+use uname::{
+    CompilerOptions,
+    frontend::{CompileError, Frontend},
+    utils::Color,
+};
 
 mod args;
 
@@ -15,16 +19,17 @@ fn main() -> ExitCode {
     match frontend.run(&options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            print_errors(cli, frontend, e);
+            print_errors(&cli, &frontend, todo!());
             ExitCode::FAILURE
         }
     }
 }
 
-fn print_errors(cli: Cli, frontend: Frontend, e: anyhow::Error) {
+fn print_errors(cli: &Cli, fe: &Frontend, e: &CompileError) {
     let color = cli.color.should_color(&std::io::stderr());
-    eprint!("{}", frontend.render_diagnostics(color));
-
+    if let CompileError::Failed(_) = e {
+        eprint!("{}", fe.render_diagnostics(color));
+    }
     let (hl, reset) = if color {
         (Color::BrightRed.to_string(), Color::Reset.to_string())
     } else {
@@ -48,5 +53,7 @@ fn internal_compiler_error(info: &panic::PanicHookInfo<'_>) {
 
     eprintln!("internal compiler error: {msg}");
     eprintln!("  at {loc}");
-    eprintln!("  this is an interal compiler bug, not an issue with your code");
+    eprintln!(
+        "  this is an interal compiler bug or unfinished feature, not an issue with your code"
+    );
 }

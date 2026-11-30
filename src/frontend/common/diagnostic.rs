@@ -3,7 +3,7 @@ use crate::{
     utils::Color,
 };
 use core::fmt::{self, Display, Formatter};
-use std::error;
+use std::{error, io, path::PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct Diagnostic {
@@ -26,6 +26,24 @@ pub enum Severity {
     Warning,
     Error,
 }
+
+#[derive(Debug)]
+pub enum CompileError {
+    Io { path: PathBuf, source: io::Error },
+    Failed(CompileFailed),
+}
+
+impl fmt::Display for CompileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CompileError::Io { path, source } => {
+                write!(f, "cannot read `{}`: {source}", path.display())
+            }
+            CompileError::Failed(e) => write!(f, "{e}"),
+        }
+    }
+}
+impl std::error::Error for CompileError {}
 
 impl From<Severity> for Color {
     fn from(severity: Severity) -> Self {
