@@ -388,7 +388,7 @@ impl Lexer<'_> {
         } else if prefix.is_none() {
             Prefix::Either
         } else {
-            panic!("compiler panic: illegal prefix");
+            panic!("illegal prefix");
         };
 
         let opening_quote = self.pos;
@@ -805,10 +805,7 @@ impl TokenRenderer<'_> {
             TokenKind::Str(id) => {
                 format!("\"{}\"", self.ctx.literals.resolve_str(id).escape_debug())
             }
-            TokenKind::FStr(_id) => {
-                "format string".to_string()
-                // Rendering
-            }
+            TokenKind::FStr(_id) => "format string".to_string(),
             TokenKind::Ident(sym) => self.ctx.interner.resolve(sym).to_string(),
             _ => String::new(),
         }
